@@ -1,3 +1,5 @@
+import { applyBranding } from '../../utils/branding.js';
+
 import {
   SlashCommandBuilder,
   ActionRowBuilder,
