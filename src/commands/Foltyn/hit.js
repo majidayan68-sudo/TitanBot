@@ -79,7 +79,7 @@ export default {
 
     return interaction.reply({
       content: `${user}`,
-      embeds: [{
+      embeds: [applyBranding({
         description: HIT_MESSAGE,
         color: 0xD71920,
         thumbnail: {
@@ -88,7 +88,7 @@ export default {
         image: {
           url: 'https://i.postimg.cc/59YXQW59/Server-Banner-GIF.gif'
         }
-      }],
+      })],
       components: [row]
     });
   },
