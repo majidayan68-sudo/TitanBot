@@ -52,7 +52,7 @@ async function list(kind,page=0){
   const title={drafts:'Manage Drafts',now:'Post Now',schedule:'Schedule Posts',queue:'Manage Queue'}[kind];
   let components=[];
   if(items.length)components.push(row({type:3,custom_id:`${sid}:${kind}`,placeholder:kind==='now'||kind==='schedule'?'Select eligible vouches':'Select a trade',min_values:1,max_values:['now','schedule'].includes(kind)?items.length:1,options:items.map(r=>({label:(r.staff_label||`Trade ${r.id}`).slice(0,100),value:r.id,description:`${status(r)} • ${r.id}`.slice(0,100)}))}));
-  components.push(row(homeButton(),button(`list:${kind}:${Math.max(0,page-1)}`,'Previous',2,page===0),button(`list:${kind}:${page+1}`,'Next',2,!more),button(`list:${kind}:${page}`,'Refresh')));
+  components.push(row(homeButton(),button(`list:${kind}:${page-1}`,'Previous',2,page===0),button(`list:${kind}:${page+1}`,'Next',2,!more),button(`list:${kind}:${page}`,'Refresh')));
   const lines=items.map(r=>`• **${safe(r.staff_label||'Trade')}** • ${status(r)}${r.publish_at?` • <t:${Math.floor(new Date(r.publish_at).getTime()/1000)}:R>`:''}\n  \`${r.id}\``);
   return base(title,`${['now','schedule'].includes(kind)?'Only independently approved, trader-confirmed records appear here. Select records to continue.':'Select a record to see its details.'}\n\n${lines.join('\n')||'Nothing here yet.'}\n\nPage ${page+1}`,components);
 }
