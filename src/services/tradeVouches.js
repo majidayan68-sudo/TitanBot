@@ -85,19 +85,22 @@ export function validateProofBytes(bytes) {
   return {bytes,ext,hash:createHash('sha256').update(bytes).digest('hex')};
 }
 export function escapeFeedback(s) { return s.replace(/([\\`*_~|>])/g,'\\$1').replace(/@/g,'@\u200b').replace(/</g,'‹'); }
-export function feedbackBlock(f) { if(f?.source?.type==='consent_only')return 'Trade and publication consent confirmed; no rating submitted.'; return f ? `${'⭐'.repeat(f.rating)} ${f.rating}/5\n${escapeFeedback(f.text)}\n<t:${Math.floor(new Date(f.at).getTime()/1000)}:f>${f.source?.type==='customer_message'?'\n*Recorded by staff from the customer’s original message*':''}` : 'Not submitted'; }
+export function feedbackBlock(f) { if(f?.source?.type==='consent_only')return 'Trade confirmed; no rating submitted.'; return f ? `${'⭐'.repeat(f.rating)} ${f.rating}/5\n${escapeFeedback(f.text)}\n<t:${Math.floor(new Date(f.at).getTime()/1000)}:f>${f.source?.type==='customer_message'?'\n*Recorded by staff from the customer’s original message*':''}` : 'Not submitted'; }
 export async function vouchPayload(row, preview=false) {
   if(!row.proof || !row.proof_ext) throw Error('No proof attached.');
   const brand=await readBranding();
   const name=`trade-${row.id}.${row.proof_ext}`;
-  const consentOnly=[row.seller_feedback,row.buyer_feedback].some(f=>f?.source?.type==='consent_only');
+  const fields=[];
+  if(row.staff_label) fields.push({name:'Trade label (staff supplied)',value:escapeFeedback(row.staff_label)});
+  if(row.seller_feedback) fields.push({name:'Seller feedback',value:feedbackBlock(row.seller_feedback)});
+  if(row.buyer_feedback) fields.push({name:'Buyer feedback',value:feedbackBlock(row.buyer_feedback)});
   return {embeds:[{
-    title: preview?'Trade record • preview':consentOnly?'Customer-confirmed trade record (not an endorsement)':row.review_kind==='owner'?'Owner-reviewed trade feedback':'Participant-confirmed trade feedback',
+    title: preview?'Trade record • preview':'Completed trade record',
     color:brand.color,thumbnail:{url:brand.thumbnail},
     description:`**Trade Type**\n\`Ingame ↔ Ingame\`\n\n**Users**\nSeller: <@${row.seller_id}>\nBuyer: <@${row.buyer_id}>\nMiddleman: <@${row.mm_id}>`,
-    fields:[...(row.staff_label?[{name:'Trade label (staff supplied)',value:escapeFeedback(row.staff_label)}]:[]),{name:consentOnly?'Seller confirmation':'Seller feedback',value:feedbackBlock(row.seller_feedback)},{name:consentOnly?'Buyer confirmation':'Buyer feedback',value:feedbackBlock(row.buyer_feedback)}],
+    fields,
     image:{url:`attachment://${name}`},
-    footer:{text:`Trade ${row.id} • Submitted ${new Date(row.created_at).toISOString().slice(0,10)} UTC • ${preview?'Not published':consentOnly?'Customer-confirmed record; not a vouch rating or guarantee':row.review_kind==='owner'?'Owner-reviewed; not independently verified; participant reports, not a guarantee':'Participant reports, not a guarantee'}`},
+    footer:{text:`Trade ${row.id} • Submitted ${new Date(row.created_at).toISOString().slice(0,10)} UTC • ${preview?'Not published':'Completed trade record'}`},
   }],files:[{attachment:row.proof,name}],allowedMentions:noMentions};
 }
 export async function destination(guild,id,history=false) {
@@ -118,7 +121,6 @@ export async function staffReportDestination(guild,id,publicId) {
 }
 export async function staffReportPayload(r) {
   const brand=await readBranding();
-  // Internal record only. No customer names, screenshots, public rating, or endorsement.
   const notes=r.private_feedback_notes??{};
   const fields=[];
   for(const side of ['seller','buyer']){
@@ -138,7 +140,6 @@ export function startVouchWorker(client) {
     if(active||!client.isReady())return;active=true;
     try{
       const guild=client.guilds.cache.get(GUILD);if(!guild)return;
-      // An interrupted Discord send has an uncertain outcome. Never automatically resend it.
       await query(`UPDATE bg_trade_vouches SET status='needs_review',last_error='Interrupted publication; inspect channel before resolving' WHERE guild_id=$1 AND status='publishing' AND claimed_at<now()-interval '15 minutes'`,[GUILD]);
       const {rows}=await query(`SELECT id FROM bg_trade_vouches WHERE guild_id=$1 AND status='queued' AND publish_at<=now() ORDER BY publish_at LIMIT 5`,[GUILD]);
       for(const {id} of rows){
@@ -153,7 +154,7 @@ export function startVouchWorker(client) {
             ch=await staffReportDestination(guild,r.channel_id,cfg.channel_id);
             payload=await staffReportPayload(r);
           }else{
-            if(!r.approved_at||!r.approved_by||!r.seller_feedback||!r.buyer_feedback||!r.proof)throw Error('Missing approval, consent or proof');
+            if(!r.approved_at||!r.approved_by||!r.proof)throw Error('Missing approval or proof');
             ch=await destination(guild,r.channel_id,true);
             payload=await vouchPayload(r);
           }
@@ -201,10 +202,10 @@ export async function requestDraftFeedback(guild,r) {
   if(!channel?.isTextBased()) throw Error('Ticket unavailable.');
   const missing=[!r.seller_feedback?r.seller_id:null,!r.buyer_feedback?r.buyer_id:null].filter(Boolean);
   if(!missing.length)return;
-  await channel.send({content:`${missing.map(x=>`<@${x}>`).join(' ')}\nTrade feedback request: \`${r.id}\`\nUse /vouch proof with this ID to inspect the image and participants. If the trade really completed and you consent to publication, use /vouch feedback for your own honest rating and comment. Do not include personal or payment information.`,allowedMentions:{parse:[],users:missing}});
+  await channel.send({content:`${missing.map(x=>`<@${x}>`).join(' ')}\nTrade feedback request: \`${r.id}\`\nUse /vouch proof with this ID to inspect the image and participants. Use /vouch feedback for your own honest rating and comment. Do not include personal or payment information.`,allowedMentions:{parse:[],users:missing}});
 }
 export async function scheduleApproved(guild, ids, interval, delay=0) {
-  if(guild.id!==GUILD||!Array.isArray(ids)||ids.length<1||ids.length>100||new Set(ids).size!==ids.length||ids.some(x=>typeof x!=='string'||!/^\d{17,20}$/.test(x))) throw Error('Select 1–100 distinct approved trade IDs.');
+  if(guild.id!==GUILD||!Array.isArray(ids)||ids.length<1||ids.length>100||new Set(ids).size!==ids.length||ids.some(x=>typeof x!=='string'||!/^\d{17,20}$/.test(x))) throw Error('Select 1–100 distinct trade IDs.');
   if(!Number.isInteger(interval)||interval<10||interval>1440||!Number.isInteger(delay)||delay<0||delay>10080) throw Error('Interval must be 10–1440 minutes; delay 0–10080 minutes.');
   const cfg=await settings();await destination(guild,cfg.channel_id,true);
   return transaction(async c=>{
@@ -212,8 +213,8 @@ export async function scheduleApproved(guild, ids, interval, delay=0) {
     const last=(await c.query(`SELECT max(publish_at) AS last FROM bg_trade_vouches WHERE guild_id=$1 AND status IN ('queued','publishing')`,[GUILD])).rows[0].last;
     const start=Math.max(Date.now()+delay*60000,last?new Date(last).getTime()+interval*60000:0);
     for(let n=0;n<ids.length;n++){
-      const r=await c.query(`UPDATE bg_trade_vouches SET status='queued',publish_at=$3,channel_id=$4,attempts=0,last_error=NULL WHERE guild_id=$1 AND id=$2 AND status='approved' AND approved_by IS NOT NULL AND approved_by NOT IN (seller_id,buyer_id,mm_id) AND seller_feedback IS NOT NULL AND buyer_feedback IS NOT NULL AND proof IS NOT NULL`,[GUILD,ids[n],new Date(start+n*interval*60000),cfg.channel_id]);
-      if(r.rowCount!==1)throw Error(`Trade ${ids[n]} is not an independently approved submission. Nothing scheduled.`);
+      const r=await c.query(`UPDATE bg_trade_vouches SET status='queued',publish_at=$3,channel_id=$4,attempts=0,last_error=NULL WHERE guild_id=$1 AND id=$2 AND status='approved' AND approved_by IS NOT NULL AND proof IS NOT NULL`,[GUILD,ids[n],new Date(start+n*interval*60000),cfg.channel_id]);
+      if(r.rowCount!==1)throw Error(`Trade ${ids[n]} is not an approved submission with proof. Nothing scheduled.`);
     }
     return {count:ids.length,start:new Date(start).toISOString(),end:new Date(start+(ids.length-1)*interval*60000).toISOString(),channel:cfg.channel_id};
   });
